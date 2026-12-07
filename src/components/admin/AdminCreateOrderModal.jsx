@@ -34,6 +34,7 @@ const emptyLine=()=>({
   color:"",
   qty:"1",
   isPreorder:false,
+  preorderDiscountPercent:"5",
   customPrice:""
 });
 
@@ -54,6 +55,7 @@ export default function AdminCreateOrderModal({open,onClose,onCreated}){
   const [source,setSource]=useState("whatsapp");
   const [paymentMethod,setPaymentMethod]=useState("cod");
   const [fulfillmentType,setFulfillmentType]=useState("ncm");
+  const [ncmDeliveryType,setNcmDeliveryType]=useState("Door2Door");
   const [amountPaid,setAmountPaid]=useState("0");
   const [paymentReference,setPaymentReference]=useState("");
   const [balanceMethod,setBalanceMethod]=useState("cod");
@@ -180,6 +182,7 @@ export default function AdminCreateOrderModal({open,onClose,onCreated}){
     setSource("whatsapp");
     setPaymentMethod("cod");
     setFulfillmentType("ncm");
+    setNcmDeliveryType("Door2Door");
     setAmountPaid("0");
     setPaymentReference("");
     setBalanceMethod("cod");
@@ -350,19 +353,21 @@ export default function AdminCreateOrderModal({open,onClose,onCreated}){
     return p?Math.round(Number(line.customPrice!==""&&line.customPrice!=null?line.customPrice:p.price||0)*Math.max(1,Number(line.qty||1))):0;
   };
   const subtotal=useMemo(()=>lines.reduce((sum,l)=>sum+lineTotal(l),0),[lines,activeProducts]);
+  const preorderDiscountPercent=line=>{const value=Number(line.preorderDiscountPercent??5);return Number.isFinite(value)?Math.max(0,Math.min(100,value)):5;};
   const estimatedPreorderDiscount=useMemo(()=>lines.reduce((sum,l)=>{
     if(!l.isPreorder)return sum;
-    return sum+Math.round(lineTotal(l)*0.05);
+    const percent=Number(l.preorderDiscountPercent??5);
+    return sum+Math.round(lineTotal(l)*(Number.isFinite(percent)?percent:5)/100);
   },0),[lines,activeProducts]);
   const effectiveManualDiscount=Math.min(Math.max(0,Number(manualDiscount)||0),Math.max(0,subtotal-estimatedPreorderDiscount));
   const estimatedTotal=Math.max(0,subtotal-estimatedPreorderDiscount-effectiveManualDiscount);
   const ncmDestinationBranch=cleanText(addressDraft.ncm_destination_branch);
   const effectiveCodAdvance=codAdvanceOverride!==""?Math.max(0,Number(codAdvanceOverride)||0):Number(ncmAdvance||0);
-  const totalIncludingDelivery=estimatedTotal+(paymentMethod==="cod"&&fulfillmentType==="ncm"?Number(ncmAdvance||0):0);
+  const totalIncludingDelivery=estimatedTotal+(fulfillmentType==="ncm"?Number(ncmAdvance||0):0);
   const balanceAfterPaid=Math.max(0,totalIncludingDelivery-Math.max(0,Number(amountPaid||0)));
 
   useEffect(()=>{
-    if(!open||paymentMethod!=="cod"||fulfillmentType!=="ncm"||!ncmDestinationBranch){
+    if(!open||fulfillmentType!=="ncm"||!ncmDestinationBranch){
       setNcmAdvance(null);
       setNcmRateBranch("");
       return;
@@ -372,7 +377,7 @@ export default function AdminCreateOrderModal({open,onClose,onCreated}){
     setNcmRateBranch("");
     setNcmRateLoading(true);
     supabase.functions.invoke("ncm-rate",{
-      body:{destinationBranch:ncmDestinationBranch}
+      body:{destinationBranch:ncmDestinationBranch,deliveryType:ncmDeliveryType}
     }).then(({data,error:rateError})=>{
       if(!active)return;
       if(rateError)throw rateError;
@@ -390,7 +395,7 @@ export default function AdminCreateOrderModal({open,onClose,onCreated}){
       if(active)setNcmRateLoading(false);
     });
     return()=>{active=false};
-  },[open,paymentMethod,fulfillmentType,ncmDestinationBranch]);
+  },[open,paymentMethod,fulfillmentType,ncmDestinationBranch,ncmDeliveryType]);
 
   const lineEligibility=(line)=>{
     const p=lineProduct(line),v=getLineVariant(line,false),qty=Math.max(1,Number(line.qty||1));
@@ -483,6 +488,10 @@ Thank you for ordering from Suru Collection.`;
       }
       const eligibility=lineEligibility(l);
       if(l.isPreorder){
+        if(!Number.isFinite(Number(l.preorderDiscountPercent??5))||Number(l.preorderDiscountPercent??5)<0||Number(l.preorderDiscountPercent??5)>100){
+          setError(`Preorder discount for ${l.product.name} must be between 0 and 100%.`);
+          return;
+        }
         if(!eligibility.canPreorder){
           setError(`Preorder is not available for ${l.product.name} with the selected option.`);
           return;
@@ -495,7 +504,7 @@ Thank you for ordering from Suru Collection.`;
     const paid=Math.max(0,Number(amountPaid||0));
     if(!Number.isFinite(paid))return setError("Enter a valid amount paid.");
     if(paid>Math.max(0,totalIncludingDelivery)+1000000)return setError("Amount paid is invalid.");
-    if(paymentMethod==="cod"&&fulfillmentType==="ncm"&&!cleanText(addressDraft.ncm_destination_branch)){
+    if(fulfillmentType==="ncm"&&!cleanText(addressDraft.ncm_destination_branch)){
       setError("Select an NCM destination branch for COD orders.");
       return;
     }
@@ -504,12 +513,12 @@ Thank you for ordering from Suru Collection.`;
       // Keep the admin-entered advance override. A fresh NCM quote is for
       // the delivery charge only; it must not overwrite a manual advance of 0.
       let codAdvanceForOrder=paymentMethod==="cod"&&fulfillmentType==="ncm"?effectiveCodAdvance:0;
-      if(paymentMethod==="cod"&&fulfillmentType==="ncm"){
+      if(fulfillmentType==="ncm"){
         const selectedBranch=cleanText(addressDraft.ncm_destination_branch);
         if(!selectedBranch){
           throw Error("Select an NCM destination branch for COD orders.");
         }
-        const {data:rateData,error:rateError}=await supabase.functions.invoke("ncm-rate",{body:{destinationBranch:selectedBranch}});
+        const {data:rateData,error:rateError}=await supabase.functions.invoke("ncm-rate",{body:{destinationBranch:selectedBranch,deliveryType:ncmDeliveryType}});
         if(rateError)throw rateError;
         if(!rateData?.ok||!Number.isFinite(Number(rateData.advanceDeliveryCharge))){
           throw Error(rateData?.error||"NCM could not return a fresh delivery charge for this branch.");
@@ -530,6 +539,7 @@ Thank you for ordering from Suru Collection.`;
         province:canonicalProvince(addressDraft.province),
         postal_code:cleanText(addressDraft.postal_code)||null,
         ncm_destination_branch:cleanText(addressDraft.ncm_destination_branch)||null,
+        ncm_delivery_type:ncmDeliveryType,
         fulfillment_type:fulfillmentType,
         cod_advance_override:paymentMethod==="cod"?codAdvanceForOrder:null,
         manual_discount_amount:effectiveManualDiscount
@@ -543,6 +553,7 @@ Thank you for ordering from Suru Collection.`;
           color:cleanText(l.variant.color)||null,
           qty:l.qty,
           is_preorder:!!l.isPreorder,
+          preorder_discount_percent:l.isPreorder?preorderDiscountPercent(l):0,
           unit_price:Number(l.customPrice!==""&&l.customPrice!=null?l.customPrice:l.product.price||0)
         })),
         p_payment_method:paymentMethod,
@@ -754,6 +765,7 @@ Thank you for ordering from Suru Collection.`;
                         <div className="admin-create-order-stock-status"><span>Stock</span><b>{eligibility.stock===null?"Select option":eligibility.stock}</b><small>{eligibility.message}</small></div>
                         {eligibility.canPreorder&&<label className="admin-create-order-preorder-check"><input type="checkbox" checked={!!line.isPreorder} onChange={e=>updateLine(i,{isPreorder:e.target.checked})}/> Pre-order</label>}
                       </div>}
+                      {line.isPreorder&&<div className="admin-create-order-grid admin-create-order-grid-4"><label>Pre-order Discount (%)<input type="number" min="0" max="100" step="0.01" value={line.preorderDiscountPercent??"5"} onChange={e=>updateLine(i,{preorderDiscountPercent:e.target.value})}/></label><small className="small-note">Admin-only setting. Applied to this preorder line.</small></div>}
                       {line.productId&&getLineVariant(line,false)?.size===null&&getLineVariant(line,false)?.color===null&&<div className="small-note">This product has one general stock variant.</div>}
                     </div>;
                   })}
@@ -766,6 +778,7 @@ Thank you for ordering from Suru Collection.`;
                   <label>Order Source<select value={source} onChange={e=>setSource(e.target.value)}>{SOURCE_OPTIONS.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
                   <label>Payment Method<select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)}><option value="cod">Cash on Delivery</option><option value="fonepay">Fonepay</option><option value="online">Online</option></select></label>
                   <label>Delivery Method<select value={fulfillmentType} onChange={e=>setFulfillmentType(e.target.value)}><option value="ncm">NCM Delivery</option><option value="self_delivery">Self Delivery (no NCM charge)</option><option value="store_pickup">Store Pickup (no NCM charge)</option></select></label>
+                  {fulfillmentType==="ncm"&&<label>NCM Delivery Option<select value={ncmDeliveryType} onChange={e=>setNcmDeliveryType(e.target.value)}><option value="Door2Door">Door Delivery</option><option value="Branch2Branch">Collect from Nearest NCM Branch</option></select></label>}
                   {lines.some(l=>l.isPreorder)&&<label>Pre-order Balance<select value={balanceMethod} onChange={e=>setBalanceMethod(e.target.value)}><option value="cod">Cash on Delivery</option><option value="online">Online later</option></select></label>}
                   <label>Amount Paid Now<input type="number" min="0" step="1" value={amountPaid} onChange={e=>setAmountPaid(e.target.value)}/></label>
                 </div>
@@ -779,8 +792,8 @@ Thank you for ordering from Suru Collection.`;
                   <div><span>Pre-order discount</span><b>− {money(estimatedPreorderDiscount)}</b></div>
                   <div><span>Extra discount</span><b>− {money(effectiveManualDiscount)}</b></div>
                   {paymentMethod==="cod"&&<div className="admin-create-order-cod-advance"><label htmlFor="admin-cod-advance">Advance required before delivery</label><input id="admin-cod-advance" type="number" min="0" step="1" value={codAdvanceOverride} onChange={e=>setCodAdvanceOverride(e.target.value)} disabled={ncmRateLoading||ncmAdvance===null} /><small>{ncmRateLoading?"Calculating destination rate…":ncmAdvance!==null?`Actual NCM delivery charge: ${money(ncmAdvance)}. Enter 0 for no advance, or any amount to collect before shipment.`:"Select an NCM destination to load the delivery charge."}</small></div>}
-                  <div><span>Actual NCM delivery charge</span><b>{paymentMethod==="cod"?(ncmRateLoading?"Calculating…":ncmAdvance!==null?money(ncmAdvance):"Select destination"):"—"}</b></div><div className="grand"><span>Total including delivery</span><b>{money(totalIncludingDelivery)}</b></div><div><span>Amount paid now</span><b>{money(Math.max(0,Number(amountPaid||0)))}</b></div><div className="grand"><span>Remaining payable on delivery</span><b>{money(balanceAfterPaid)}</b></div>
-                  {paymentMethod==="cod"&&<small>{ncmAdvance!==null?`NCM delivery charge for ${ncmDestinationBranch} is included in the total even when advance required is 0. Any amount already paid is deducted from the total payable on delivery.`:"Select an NCM destination branch to calculate the delivery charge before creating the order."}</small>}
+                  <div><span>Actual NCM delivery charge</span><b>{fulfillmentType==="ncm"?(ncmRateLoading?"Calculating…":ncmAdvance!==null?money(ncmAdvance):"Select destination"):"—"}</b></div><div className="grand"><span>Total including delivery</span><b>{money(totalIncludingDelivery)}</b></div><div><span>Amount paid now</span><b>{money(Math.max(0,Number(amountPaid||0)))}</b></div><div className="grand"><span>Remaining payable on delivery</span><b>{money(balanceAfterPaid)}</b></div>
+                  {fulfillmentType==="ncm"&&<small>{ncmAdvance!==null?`NCM ${ncmDeliveryType==="Door2Door"?"door-delivery":"nearest-branch collection"} charge for ${ncmDestinationBranch} is included in the total.`:"Select an NCM destination branch to calculate the delivery charge before creating the order."}</small>}
                 </div>
               </section>
 
