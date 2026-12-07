@@ -1,4 +1,5 @@
 import React,{useState} from "react";
+import NcmTicketModal from "./NcmTicketModal.jsx";
 
 export default function AdminSettingsTab({
   products,preorderBulkBusy,enablePreordersForAll,disablePreordersForAll,
@@ -8,6 +9,7 @@ export default function AdminSettingsTab({
 }){
   const [preorderPopupOpen,setPreorderPopupOpen]=useState(false);
   const [pricingPopupOpen,setPricingPopupOpen]=useState(false);
+  const [ncmTicketOpen,setNcmTicketOpen]=useState(false);
   const allPreordersEnabled=!!products?.length&&products.every(p=>!!p.preorder_enabled);
   const noPreordersEnabled=!!products?.length&&products.every(p=>!p.preorder_enabled);
   const preorderAvailability=!products?.length?"No products loaded":allPreordersEnabled?"Enabled for all products":noPreordersEnabled?"Disabled for all products":"Mixed product availability";
@@ -24,6 +26,13 @@ export default function AdminSettingsTab({
       <div className="page-title">
         <div><h3>Discount Coupons</h3><p>Create and manage promotional coupon codes that apply to eligible customer orders.</p></div>
         <button className="primary" type="button" onClick={openCouponManager}>Manage Discount Coupons</button>
+      </div>
+    </div>
+
+    <div className="card admin-settings-card">
+      <div className="page-title">
+        <div><h3>Create NCM Ticket</h3><p>Submit General, Order Processing, Return, Pickup, or COD Transfer tickets directly to Nepal Can Move.</p></div>
+        <button className="primary" type="button" onClick={()=>setNcmTicketOpen(true)}>Create NCM Ticket</button>
       </div>
     </div>
 
@@ -100,5 +109,6 @@ export default function AdminSettingsTab({
         </div>
       </div>
     </div>}
+    <NcmTicketModal open={ncmTicketOpen} onClose={()=>setNcmTicketOpen(false)}/>
   </>;
 }
