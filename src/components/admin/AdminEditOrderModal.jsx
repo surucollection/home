@@ -9,7 +9,7 @@ function optionLabel(variant){
   return details+" — "+Math.max(0,Number(variant.stock||0))+" available";
 }
 
-export default function AdminEditOrderModal({order,onClose,onSave,onUpdated}){
+export default function AdminEditOrderModal({order,onClose,onSave,onUpdated,readOnly=false}){
   const [items,setItems]=useState([]);
   const [variantsByItem,setVariantsByItem]=useState({});
   const [drafts,setDrafts]=useState({});
@@ -48,6 +48,7 @@ export default function AdminEditOrderModal({order,onClose,onSave,onUpdated}){
         .eq("order_id",order.id)
         .order("created_at",{ascending:true});
       if(itemsError)throw itemsError;
+      if(readOnly){if(!active)return;setItems(rows||[]);return;}
       const [{data:products,error:productsError},{data:allVariants,error:allVariantsError}]=await Promise.all([
         supabase.from("products").select("id,product_code,name,price,is_active").eq("is_active",true).order("product_code",{ascending:true}).order("name",{ascending:true}),
         supabase.from("product_sizes").select("id,product_id,size,color,stock,is_active").eq("is_active",true).order("size",{ascending:true}).order("color",{ascending:true})
@@ -79,7 +80,7 @@ export default function AdminEditOrderModal({order,onClose,onSave,onUpdated}){
       setDrafts(Object.fromEntries(results.map(x=>[x.item.id,x.selected||""])));
     })().catch(e=>{if(active)setError(e?.message||"Unable to load order items and available sizes.")}).finally(()=>{if(active)setLoading(false)});
     return()=>{active=false};
-  },[order?.id]);
+  },[order?.id,readOnly]);
 
   const addedItems=useMemo(()=>addLines.filter(line=>line.productId&&line.variantId&&Number(line.quantity)>0).map(line=>{
     const product=catalogProducts.find(p=>p.id===line.productId);
@@ -226,12 +227,63 @@ export default function AdminEditOrderModal({order,onClose,onSave,onUpdated}){
     <section className="modal-card admin-edit-order-modal" role="dialog" aria-modal="true" aria-labelledby="admin-edit-order-title">
       <div className="page-title">
         <div>
-          <h2 id="admin-edit-order-title">Edit Order / Change Size</h2>
+          <h2 id="admin-edit-order-title">{readOnly?"Order Details":"Edit Order / Change Size"}</h2>
           <p>Order {order.order_number} · {order.customer_name||"Customer"}</p>
         </div>
         <button className="secondary" type="button" disabled={saving} onClick={onClose}>Close</button>
       </div>
 
+      {readOnly?(
+        loading?<div className="product-loading">Loading order details…</div>:
+        error?<div className="message error" role="alert">{error}</div>:
+        <div className="admin-form" style={{display:"grid",gap:14}}>
+          <section className="admin-edit-order-notice" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(145px,1fr))",gap:12}}>
+            <div><small>Order status</small><strong style={{display:"block"}}>{String(order.order_status||"—").replace(/_/g," ")}</strong></div>
+            <div><small>Payment status</small><strong style={{display:"block"}}>{String(order.payment_status||"—").replace(/_/g," ")}</strong></div>
+            <div><small>Payment method</small><strong style={{display:"block"}}>{String(order.payment_method||"—").replace(/_/g," ")}</strong></div>
+            <div><small>Order date</small><strong style={{display:"block"}}>{order.created_at?new Date(order.created_at).toLocaleString():"—"}</strong></div>
+          </section>
+          <section className="admin-edit-order-notice">
+            <strong>Customer details</strong>
+            <p>{order.customer_name||"—"}</p>
+            <p>{order.customer_phone||"—"}{order.customer_email?" · "+order.customer_email:""}</p>
+            <p style={{whiteSpace:"pre-line"}}>{[order.shipping_address,[order.city,order.district,order.province,order.postal_code].filter(Boolean).join(", ")].filter(Boolean).join("\n")||"No delivery address saved"}</p>
+          </section>
+          <section className="admin-edit-order-notice">
+            <strong>Ordered products</strong>
+            <div className="admin-edit-order-items">
+              {items.map(item=><article className="admin-edit-order-item" key={item.id}>
+                <div className="admin-edit-order-item-head">
+                  <div><strong>{item.product_name||"Product"}</strong><small>{[item.product_code,item.size,item.color].filter(Boolean).join(" · ")||"Variant not specified"}</small></div>
+                  {item.is_preorder&&<span className="badge inactive">Pre-order</span>}
+                </div>
+                <div style={{display:"flex",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
+                  <span>Qty: {item.quantity} × {money(item.unit_price)}</span>
+                  <strong>{money(item.total_price)}</strong>
+                </div>
+              </article>)}
+            </div>
+          </section>
+          <section className="admin-edit-order-notice" style={{display:"grid",gap:7}}>
+            <strong>Order summary</strong>
+            <div style={{display:"flex",justifyContent:"space-between",gap:12}}><span>Subtotal</span><span>{money(order.subtotal)}</span></div>
+            <div style={{display:"flex",justifyContent:"space-between",gap:12}}><span>Discount</span><span>− {money(order.discount_amount??order.discount??0)}</span></div>
+            <div style={{display:"flex",justifyContent:"space-between",gap:12}}><span>Delivery</span><span>{money(order.shipping_fee)}</span></div>
+            {Number(order.cod_advance_paid||0)>0&&<div style={{display:"flex",justifyContent:"space-between",gap:12}}><span>COD advance paid</span><span>{money(order.cod_advance_paid)}</span></div>}
+            {Number(order.manual_payment_amount||0)>0&&<div style={{display:"flex",justifyContent:"space-between",gap:12}}><span>Other payments received</span><span>{money(order.manual_payment_amount)}</span></div>}
+            <div style={{display:"flex",justifyContent:"space-between",gap:12,borderTop:"1px solid var(--line,#eadbd5)",paddingTop:8,fontWeight:800}}><span>Order total</span><span>{money(order.total)}</span></div>
+          </section>
+          {(order.ncm_order_id||order.ncm_tracking_id||order.ncm_status)&&<section className="admin-edit-order-notice">
+            <strong>NCM shipment</strong>
+            <p>Order ID: {order.ncm_order_id||"—"}</p>
+            <p>Tracking ID: {order.ncm_tracking_id||"—"}</p>
+            <p>Status: {order.ncm_status||"—"}</p>
+            {order.ncm_destination_branch&&<p>Destination branch: {order.ncm_destination_branch}</p>}
+          </section>}
+          {order.customer_note&&<section className="admin-edit-order-notice"><strong>Customer note</strong><p>{order.customer_note}</p></section>}
+          <div style={{display:"flex",justifyContent:"flex-end"}}><button className="secondary" type="button" onClick={onClose}>Close</button></div>
+        </div>
+      ):<>
       {ncmShipmentCancelled&&<div className="admin-edit-order-notice" role="note"><strong>The previous NCM shipment is marked cancelled locally.</strong><p>Save the new size/colour first, then create a replacement shipment if needed. The new package will use the updated order item details. The original NCM shipment record is archived for reference.</p></div>}
       {activeNcm&&<div className="admin-edit-order-notice warning" role="note">
         <strong>NCM shipment #{order.ncm_order_id} will remain unchanged.</strong>
@@ -345,6 +397,7 @@ export default function AdminEditOrderModal({order,onClose,onSave,onUpdated}){
           </button></div>
         </div>
       </form>}
+      </>}
     </section>
   </div>;
 }
