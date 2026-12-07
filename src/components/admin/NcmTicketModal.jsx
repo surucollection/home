@@ -33,9 +33,9 @@ export default function NcmTicketModal({open,onClose}){
   const [pickupAddress,setPickupAddress]=useState("");
   const [branches,setBranches]=useState([]);
   const [loadingBranches,setLoadingBranches]=useState(false);
-  const [bankName,setBankName]=useState("");
-  const [bankAccountName,setBankAccountName]=useState("");
-  const [bankAccountNumber,setBankAccountNumber]=useState("");
+  const [bankName,setBankName]=useState("NIC Asia");
+  const [bankAccountName,setBankAccountName]=useState("Suru Collection");
+  const [bankAccountNumber,setBankAccountNumber]=useState("0464150127660002");
   const [tickets,setTickets]=useState([]);
   const [loadingHistory,setLoadingHistory]=useState(false);
   const [submitting,setSubmitting]=useState(false);
@@ -134,9 +134,9 @@ export default function NcmTicketModal({open,onClose}){
       setPickupPackets("");
       setPickupBranch("");
       setPickupAddress("");
-      setBankName("");
-      setBankAccountName("");
-      setBankAccountNumber("");
+      setBankName("NIC Asia");
+      setBankAccountName("Suru Collection");
+      setBankAccountNumber("0464150127660002");
       await loadHistory();
       if(data.persistence_warning)setError(data.persistence_warning);
     }catch(e){
