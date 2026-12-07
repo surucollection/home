@@ -6,7 +6,11 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "
 const NCM_TOKEN = Deno.env.get("NCM_TOKEN") || "";
 
 const ORIGIN_BRANCH = "GAUR";
-const DELIVERY_TYPE = "Pickup/Collect";
+const DEFAULT_DELIVERY_MODE = "Door2Door";
+const DELIVERY_TYPE_MAP: Record<string, string> = {
+  Door2Door: "Pickup/Collect",
+  Branch2Branch: "B2B",
+};
 const DOOR_PICKUP_CHARGE = 0;
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const NCM_RATE_BASES = [
@@ -95,11 +99,11 @@ function extractCharge(body: any): number | null {
   return null;
 }
 
-async function requestRate(destination: string) {
+async function requestRate(destination: string, deliveryType: string) {
   const query = new URLSearchParams({
     creation: ORIGIN_BRANCH,
     destination,
-    type: DELIVERY_TYPE,
+    type: deliveryType,
   }).toString();
 
   const errors: string[] = [];
@@ -150,7 +154,7 @@ async function requestRate(destination: string) {
   throw new Error("NCM shipping-rate service unavailable. " + errors.join(" | "));
 }
 
-async function getRate(destination: string) {
+async function getRate(destination: string, deliveryType: string) {
   const key = destination.trim().toUpperCase();
 
   const { data: cached, error: cacheError } = await admin
@@ -160,21 +164,21 @@ async function getRate(destination: string) {
     )
     .eq("origin_branch", ORIGIN_BRANCH)
     .eq("destination_branch", key)
-    .eq("delivery_type", DELIVERY_TYPE)
+    .eq("delivery_type", deliveryType)
     .gt("expires_at", new Date().toISOString())
     .maybeSingle();
 
   if (cacheError) throw cacheError;
   if (cached) return cached;
 
-  const result = await requestRate(destination);
+  const result = await requestRate(destination, deliveryType);
   const now = new Date();
   const expires = new Date(now.getTime() + CACHE_TTL_MS);
 
   const row = {
     origin_branch: ORIGIN_BRANCH,
     destination_branch: key,
-    delivery_type: DELIVERY_TYPE,
+    delivery_type: deliveryType,
     ncm_charge: Math.round(result.charge * 100) / 100,
     door_pickup_charge: DOOR_PICKUP_CHARGE,
     fetched_at: now.toISOString(),
@@ -211,6 +215,11 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const destination = String(body?.destinationBranch || "").trim();
+    const deliveryMode = String(body?.deliveryType || DEFAULT_DELIVERY_MODE).trim();
+    const deliveryType = DELIVERY_TYPE_MAP[deliveryMode];
+    if (!deliveryType) {
+      return json({ ok: false, error: "Please select a supported NCM delivery option." }, 400);
+    }
 
     if (!destination) {
       return json({
@@ -219,7 +228,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const rate = await getRate(destination);
+    const rate = await getRate(destination, deliveryType);
     const ncmCharge = Number(rate.ncm_charge);
     const doorPickup = 0; // Always use the exact rate returned by NCM; no extra NPR 15 fee.
 
@@ -227,7 +236,8 @@ Deno.serve(async (req: Request) => {
       ok: true,
       originBranch: ORIGIN_BRANCH,
       destinationBranch: rate.destination_branch,
-      deliveryType: DELIVERY_TYPE,
+      deliveryType,
+      deliveryMode,
       ncmDeliveryCharge: ncmCharge,
       doorPickupCharge: doorPickup,
       advanceDeliveryCharge: Math.round(ncmCharge * 100) / 100,
