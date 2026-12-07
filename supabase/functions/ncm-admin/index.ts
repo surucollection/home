@@ -337,9 +337,34 @@ Deno.serve(async (req) => {
         if (message.length < 3) throw new Error("Enter a ticket message with at least 3 characters.");
         if (message.length > 5000) throw new Error("Ticket message must be 5,000 characters or fewer.");
         if (relatedReference.length > 160) throw new Error("Related order or shipment reference is too long.");
-        const completeMessage = relatedReference
-          ? "Related order / NCM shipment: " + relatedReference + "\n\n" + message
-          : message;
+
+        let completeMessage = message;
+        if (ticketType === "Pickup") {
+          const packetCount = Number(body.pickup_packets);
+          const pickupBranch = String(body.pickup_branch || "").trim();
+          const pickupAddress = String(body.pickup_address || "").trim();
+          if (!Number.isInteger(packetCount) || packetCount < 1) {
+            throw new Error("A valid number of pickup packets (at least 1) is required.");
+          }
+          if (!pickupBranch || pickupBranch.length > 160) {
+            throw new Error("Select a valid NCM pickup branch.");
+          }
+          if (!pickupAddress || pickupAddress.length > 500) {
+            throw new Error("A pickup address of 500 characters or fewer is required.");
+          }
+          completeMessage =
+            "PICKUP REQUEST\n" +
+            "Number of packets: " + packetCount + "\n" +
+            "Nearest NCM branch for pickup: " + pickupBranch + "\n" +
+            "Pickup address: " + pickupAddress + "\n\n" +
+            "Message: " + message;
+        }
+        if (relatedReference) {
+          completeMessage = "Related order / NCM shipment: " + relatedReference + "\n\n" + completeMessage;
+        }
+        if (completeMessage.length > 6500) {
+          throw new Error("Pickup details and message are too long. Please shorten them and try again.");
+        }
         ncmResponse = await ncmJson("/api/v2/vendor/ticket/create", {
           method: "POST",
           body: JSON.stringify({
