@@ -452,7 +452,7 @@ Deno.serve(async (req) => {
         package: (packageText || "Suru Collection order").slice(0, 50),
         vref_id: vrefId,
         instruction: order.customer_note || "",
-        delivery_type: String(body.delivery_type || "Door2Door"),
+        delivery_type: String(body.delivery_type || order.ncm_delivery_type || "Door2Door"),
         weight: String(body.weight || "1"),
       };
 
