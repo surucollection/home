@@ -28,6 +28,11 @@ export default function NcmTicketModal({open,onClose}){
   const [ticketType,setTicketType]=useState("General");
   const [relatedReference,setRelatedReference]=useState("");
   const [message,setMessage]=useState("");
+  const [pickupPackets,setPickupPackets]=useState("");
+  const [pickupBranch,setPickupBranch]=useState("");
+  const [pickupAddress,setPickupAddress]=useState("");
+  const [branches,setBranches]=useState([]);
+  const [loadingBranches,setLoadingBranches]=useState(false);
   const [bankName,setBankName]=useState("");
   const [bankAccountName,setBankAccountName]=useState("");
   const [bankAccountNumber,setBankAccountNumber]=useState("");
@@ -55,10 +60,34 @@ export default function NcmTicketModal({open,onClose}){
       setNotice("");
       loadHistory();
     }
-  },[open]);
+    if(open&&ticketType==="Pickup")loadBranches();
+  },[open,ticketType]);
 
   if(!open)return null;
   const isCodTransfer=ticketType==="COD Transfer";
+  const isPickup=ticketType==="Pickup";
+
+  const extractBranches=value=>{
+    if(Array.isArray(value))return value;
+    if(!value||typeof value!=="object")return [];
+    for(const key of ["branches","data","results","result"]) {
+      const found=extractBranches(value[key]);
+      if(found.length)return found;
+    }
+    return [];
+  };
+
+  const loadBranches=async()=>{
+    setLoadingBranches(true);
+    try{
+      const data=await callNcmAdmin({action:"branches"});
+      setBranches(extractBranches(data));
+    }catch(e){
+      setError(e?.message||"Unable to load NCM branches.");
+    }finally{
+      setLoadingBranches(false);
+    }
+  };
 
   const submit=async event=>{
     event.preventDefault();
@@ -80,17 +109,31 @@ export default function NcmTicketModal({open,onClose}){
         });
       }else{
         if(message.trim().length<3)throw new Error("Enter a ticket message with at least 3 characters.");
+        if(isPickup){
+          const packetCount=Number(pickupPackets);
+          if(!Number.isInteger(packetCount)||packetCount<1)throw new Error("Enter a valid number of packets (at least 1).");
+          if(!pickupBranch.trim())throw new Error("Select the nearest NCM branch for pickup.");
+          if(!pickupAddress.trim())throw new Error("Enter the pickup address.");
+        }
         data=await callNcmAdmin({
           action:"create_ticket",
           ticket_type:ticketType,
           related_reference:relatedReference.trim(),
-          message:message.trim()
+          message:message.trim(),
+          ...(isPickup?{
+            pickup_packets:Number(pickupPackets),
+            pickup_branch:pickupBranch,
+            pickup_address:pickupAddress.trim()
+          }:{})
         });
       }
       const ticketNumber=data.ticket_id?"Ticket #"+data.ticket_id:"Ticket submitted (NCM did not return a ticket number).";
       setNotice((data.message||"Ticket submitted successfully.")+" "+ticketNumber);
       setMessage("");
       setRelatedReference("");
+      setPickupPackets("");
+      setPickupBranch("");
+      setPickupAddress("");
       setBankName("");
       setBankAccountName("");
       setBankAccountNumber("");
@@ -152,6 +195,29 @@ export default function NcmTicketModal({open,onClose}){
             <label>Related Order / NCM Shipment ID <span className="optional-label">(optional)</span>
               <input value={relatedReference} onChange={e=>setRelatedReference(e.target.value)} maxLength={160} disabled={submitting} placeholder="Enter Suru order number or NCM shipment ID"/>
             </label>
+            {isPickup&&<>
+              <div className="admin-edit-order-notice" style={{background:"#fff5f5",borderColor:"#f3c6cb",color:"#a52d3d"}}>
+                <strong>Pickup charge notice</strong>
+                <p>Pickup requests for less than 5 packets may be charged at Rs. 15 per packet by NCM.</p>
+              </div>
+              <label>Number Of Packets *
+                <input type="number" min="1" step="1" inputMode="numeric" value={pickupPackets} onChange={e=>setPickupPackets(e.target.value)} required disabled={submitting} placeholder="Enter Number Of Packets"/>
+              </label>
+              <label>Select Nearest NCM Branch for Pickup *
+                <select value={pickupBranch} onChange={e=>setPickupBranch(e.target.value)} required disabled={submitting||loadingBranches}>
+                  <option value="">{loadingBranches?"Loading NCM branches…":"Select nearest NCM branch"}</option>
+                  {branches.map((branch,index)=>{
+                    const name=branch?.name||branch?.branch_name||branch?.title||branch?.branch||"";
+                    return name?<option key={branch?.id||name+index} value={name}>{name}</option>:null;
+                  })}
+                </select>
+                {!loadingBranches&&!branches.length&&<small className="form-note">NCM branches could not be loaded. Refresh or try again.</small>}
+                <button className="secondary" type="button" onClick={loadBranches} disabled={loadingBranches||submitting}>{loadingBranches?"Loading…":"Refresh branch list"}</button>
+              </label>
+              <label>Pickup Address *
+                <textarea rows={2} maxLength={500} value={pickupAddress} onChange={e=>setPickupAddress(e.target.value)} required disabled={submitting} placeholder="Enter complete pickup address"/>
+              </label>
+            </>}
             <label>Message *
               <textarea rows={6} maxLength={5000} value={message} onChange={e=>setMessage(e.target.value)} required disabled={submitting} placeholder="Describe the issue or request for Nepal Can Move…"/>
               <small className="form-note">{message.length}/5000 characters</small>
@@ -161,8 +227,8 @@ export default function NcmTicketModal({open,onClose}){
 
         <div style={{display:"flex",gap:8,justifyContent:"flex-end",flexWrap:"wrap"}}>
           <button className="secondary" type="button" disabled={submitting} onClick={onClose}>Cancel</button>
-          <button className="primary" type="submit" disabled={submitting||(!isCodTransfer&&message.trim().length<3)||(isCodTransfer&&(!bankName.trim()||!bankAccountName.trim()||!bankAccountNumber.trim()))}>
-            {submitting?"Submitting to NCM…":isCodTransfer?"Create COD Transfer Ticket":"Submit NCM Ticket"}
+          <button className="primary" type="submit" disabled={submitting||(!isCodTransfer&&message.trim().length<3)||(isPickup&&(!Number.isInteger(Number(pickupPackets))||Number(pickupPackets)<1||!pickupBranch||!pickupAddress.trim()))||(isCodTransfer&&(!bankName.trim()||!bankAccountName.trim()||!bankAccountNumber.trim()))}>
+            {submitting?"Submitting to NCM…":isCodTransfer?"Create COD Transfer Ticket":isPickup?"Create Pickup Ticket":"Submit NCM Ticket"}
           </button>
         </div>
       </form>
