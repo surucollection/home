@@ -288,6 +288,111 @@ Deno.serve(async (req) => {
       });
     }
 
+    if (action === "ticket_history") {
+      const historyResponse = await supabase(
+        "ncm_support_tickets?select=id,ticket_id,ticket_type,message,ticket_status,created_at&order=created_at.desc&limit=30",
+        {},
+        SERVICE_ROLE_KEY
+      );
+      if (!historyResponse.ok) {
+        throw new Error("Unable to load NCM ticket history: " + (await historyResponse.text()).slice(0, 400));
+      }
+      return json({ success: true, tickets: await historyResponse.json() });
+    }
+
+    if (action === "create_ticket") {
+      const body = requestBody;
+      const ticketType = String(body.ticket_type || "").trim();
+      const portalBase = "https://portal.nepalcanmove.com";
+      let ncmResponse: any;
+      let storedMessage = "";
+
+      if (ticketType === "COD Transfer") {
+        const bankName = String(body.bank_name || "").trim();
+        const bankAccountName = String(body.bank_account_name || "").trim();
+        const bankAccountNumber = String(body.bank_account_number || "").trim();
+        if (!bankName || !bankAccountName || !bankAccountNumber) {
+          throw new Error("Bank name, account holder name, and account number are all required for a COD Transfer ticket.");
+        }
+        if (bankName.length > 120 || bankAccountName.length > 120 || bankAccountNumber.length > 80) {
+          throw new Error("One or more COD bank details are too long. Please check the values and try again.");
+        }
+        ncmResponse = await ncmJson("/api/v2/vendor/ticket/cod/create", {
+          method: "POST",
+          body: JSON.stringify({
+            bankName,
+            bankAccountName,
+            bankAccountNumber,
+          }),
+        }, portalBase);
+        // Never persist COD bank account details in Suru Collection's ticket history.
+        storedMessage = "COD transfer ticket submitted to NCM.";
+      } else {
+        const supportedTypes = ["General", "Order Processing", "Return", "Pickup"];
+        if (!supportedTypes.includes(ticketType)) {
+          throw new Error("Select a supported NCM ticket type.");
+        }
+        const message = String(body.message || "").trim();
+        const relatedReference = String(body.related_reference || "").trim();
+        if (message.length < 3) throw new Error("Enter a ticket message with at least 3 characters.");
+        if (message.length > 5000) throw new Error("Ticket message must be 5,000 characters or fewer.");
+        if (relatedReference.length > 160) throw new Error("Related order or shipment reference is too long.");
+        const completeMessage = relatedReference
+          ? "Related order / NCM shipment: " + relatedReference + "\\n\\n" + message
+          : message;
+        ncmResponse = await ncmJson("/api/v2/vendor/ticket/create", {
+          method: "POST",
+          body: JSON.stringify({
+            ticket_type: ticketType,
+            message: completeMessage,
+          }),
+        }, portalBase);
+        storedMessage = completeMessage;
+      }
+
+      const ticketIdValue = ncmResponse?.ticket ??
+        ncmResponse?.ticket_id ??
+        ncmResponse?.ticketId ??
+        ncmResponse?.id ??
+        ncmResponse?.data?.ticket ??
+        ncmResponse?.data?.ticket_id ??
+        ncmResponse?.data?.ticketId ??
+        ncmResponse?.data?.id ??
+        null;
+      const ticketId = ticketIdValue === null || ticketIdValue === undefined
+        ? null
+        : String(ticketIdValue);
+      const userId = getUserId(req);
+      let persistenceWarning: string | null = null;
+      const saved = await supabase("ncm_support_tickets", {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          ticket_id: ticketId,
+          ticket_type: ticketType,
+          message: storedMessage,
+          ticket_status: "submitted",
+          created_by: userId,
+        }),
+      }, SERVICE_ROLE_KEY);
+      if (!saved.ok) {
+        persistenceWarning = "NCM accepted the ticket, but Suru Collection could not save the local history record: " + (await saved.text()).slice(0, 350);
+        console.error("NCM ticket history persistence failed", persistenceWarning);
+      }
+
+      return json({
+        success: true,
+        ticket_id: ticketId,
+        ticket_type: ticketType,
+        ncm_response: {
+          ticket: ticketId,
+          message: typeof ncmResponse?.message === "string" ? ncmResponse.message : null,
+        },
+        persistence_warning: persistenceWarning,
+        message: "Ticket submitted to Nepal Can Move" + (ticketId ? " (ticket #" + ticketId + ")." : "."),
+      });
+    }
+
     if (action === "sync") {
       const body = requestBody;
       const userToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
