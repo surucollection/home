@@ -338,7 +338,7 @@ Deno.serve(async (req) => {
         if (message.length > 5000) throw new Error("Ticket message must be 5,000 characters or fewer.");
         if (relatedReference.length > 160) throw new Error("Related order or shipment reference is too long.");
         const completeMessage = relatedReference
-          ? "Related order / NCM shipment: " + relatedReference + "\\n\\n" + message
+          ? "Related order / NCM shipment: " + relatedReference + "\n\n" + message
           : message;
         ncmResponse = await ncmJson("/api/v2/vendor/ticket/create", {
           method: "POST",
